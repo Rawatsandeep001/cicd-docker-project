@@ -2,6 +2,14 @@
 pipeline {
     agent any
 
+    parameters {
+        string(
+            name: 'DEPLOY_VERSION',
+            defaultValue: '',
+            description: 'Docker image version to deploy. Leave blank to deploy the current build.'
+        )
+    }
+
     environment {
         DOCKER_IMAGE = "25691/cicd-docker-app"
         APP_HOST = "172.31.17.12"
@@ -44,86 +52,104 @@ pipeline {
 
         stage('Deploy to Application EC2') {
             steps {
+                script {
+                    def deployTag = params.DEPLOY_VERSION?.trim()
+
+                    if (!deployTag) {
+                        deployTag = env.BUILD_NUMBER
+                    }
+
+                    if (!(deployTag ==~ /[0-9]+/)) {
+                        error("Invalid deployment version: ${deployTag}")
+                    }
+
+                    env.SELECTED_IMAGE = "${env.DOCKER_IMAGE}:${deployTag}"
+
+                    echo "Selected Docker image: ${env.SELECTED_IMAGE}"
+                }
+
                 withCredentials([sshUserPrivateKey(
                     credentialsId: 'app-ec2-ssh-key',
                     keyFileVariable: 'SSH_KEY',
                     usernameVariable: 'SSH_USER'
                 )]) {
                     sh '''
+                        set -e
+
                         ssh -i "$SSH_KEY" \
                             -o StrictHostKeyChecking=accept-new \
                             "${SSH_USER}@${APP_HOST}" \
-                            "bash -s -- '${DOCKER_IMAGE}:${BUILD_NUMBER}'" <<'REMOTE'
+                            "bash -s -- '${SELECTED_IMAGE}'" <<'REMOTE'
 
-                        set -e
+set -e
 
-                        NEW_IMAGE="$1"
+NEW_IMAGE="$1"
 
-                        echo "Recording previous image..."
+echo "Recording previous image..."
 
-                        OLD_IMAGE=$(docker inspect \
-                            --format='{{.Config.Image}}' \
-                            cicd-app-v1 2>/dev/null || true)
+OLD_IMAGE=$(docker inspect \
+    --format='{{.Config.Image}}' \
+    cicd-app-v1 2>/dev/null || true)
 
-                        echo "Pulling new image: $NEW_IMAGE"
+echo "Pulling new image: $NEW_IMAGE"
 
-                        docker pull "$NEW_IMAGE"
+docker pull "$NEW_IMAGE"
 
-                        echo "Removing old container..."
+echo "Removing old container..."
 
-                        docker rm -f cicd-app-v1 >/dev/null 2>&1 || true
+docker rm -f cicd-app-v1 >/dev/null 2>&1 || true
 
-                        echo "Starting new container..."
+echo "Starting new container..."
 
-                        docker run -d \
-                            --name cicd-app-v1 \
-                            --restart unless-stopped \
-                            -p 8081:8081 \
-                            "$NEW_IMAGE"
+docker run -d \
+    --name cicd-app-v1 \
+    --restart unless-stopped \
+    -p 8081:8081 \
+    "$NEW_IMAGE"
 
-                        echo "Checking application health..."
+echo "Checking application health..."
 
-                        HEALTHY=false
+HEALTHY=false
 
-                        for i in $(seq 1 12); do
+for i in $(seq 1 12); do
 
-                            if curl -fsS http://localhost:8081/ >/dev/null; then
-                                HEALTHY=true
-                                break
-                            fi
+    if curl -fsS http://localhost:8081/ >/dev/null; then
+        HEALTHY=true
+        break
+    fi
 
-                            sleep 5
-                        done
+    sleep 5
+done
 
-                        if [ "$HEALTHY" = true ]; then
+if [ "$HEALTHY" = true ]; then
 
-                            echo "New deployment successful!"
+    echo "New deployment successful!"
 
-                        else
+else
 
-                            echo "Deployment failed. Starting rollback..."
+    echo "Deployment failed. Starting rollback..."
 
-                            docker rm -f cicd-app-v1 >/dev/null 2>&1 || true
+    docker rm -f cicd-app-v1 >/dev/null 2>&1 || true
 
-                            if [ -n "$OLD_IMAGE" ]; then
+    if [ -n "$OLD_IMAGE" ]; then
 
-                                docker run -d \
-                                    --name cicd-app-v1 \
-                                    --restart unless-stopped \
-                                    -p 8081:8081 \
-                                    "$OLD_IMAGE"
+        docker run -d \
+            --name cicd-app-v1 \
+            --restart unless-stopped \
+            -p 8081:8081 \
+            "$OLD_IMAGE"
 
-                                echo "Previous image restored: $OLD_IMAGE"
+        echo "Previous image restored: $OLD_IMAGE"
 
-                            else
+    else
 
-                                echo "No previous image available for rollback."
+        echo "No previous image available for rollback."
 
-                            fi
+    fi
 
-                            exit 1
+    exit 1
 
-                        fi
+fi
 
 REMOTE
                     '''
