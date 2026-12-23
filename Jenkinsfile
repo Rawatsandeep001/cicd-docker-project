@@ -87,7 +87,7 @@ pipeline {
 
                         for i in $(seq 1 12); do
 
-                            if curl -fsS http://localhost:8081/ >/dev/null; then
+                            if curl -fsS http://localhost:9999/ >/dev/null; then
                                 HEALTHY=true
                                 break
                             fi
