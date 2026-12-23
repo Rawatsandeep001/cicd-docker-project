@@ -1,6 +1,3 @@
-cd ~/cicd-docker-project
-
-cat > Jenkinsfile <<'EOF'
 pipeline {
     agent any
 
@@ -20,7 +17,6 @@ pipeline {
             steps {
                 sh '''
                     docker build -t ${DOCKER_IMAGE}:${BUILD_NUMBER} .
-                    docker tag ${DOCKER_IMAGE}:${BUILD_NUMBER} ${DOCKER_IMAGE}:latest
                 '''
             }
         }
@@ -35,7 +31,6 @@ pipeline {
                     sh '''
                         echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
                         docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
-                        docker push ${DOCKER_IMAGE}:latest
                         docker logout
                     '''
                 }
@@ -51,15 +46,16 @@ pipeline {
                 )]) {
                     sh '''
                         ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new \
-                            ${SSH_USER}@${APP_HOST} "
-                            docker pull ${DOCKER_IMAGE}:${BUILD_NUMBER} &&
+                            ${SSH_USER}@${APP_HOST} '
+                            set -e
+                            docker pull ${DOCKER_IMAGE}:${BUILD_NUMBER}
                             docker stop cicd-app-v1 || true
                             docker rm cicd-app-v1 || true
                             docker run -d --name cicd-app-v1 \
                                 --restart unless-stopped \
                                 -p 8081:8081 \
                                 ${DOCKER_IMAGE}:${BUILD_NUMBER}
-                        "
+                        '
                     '''
                 }
             }
@@ -75,4 +71,3 @@ pipeline {
         }
     }
 }
-EOF
