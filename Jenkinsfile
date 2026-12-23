@@ -125,7 +125,7 @@ pipeline {
 
                         fi
 
-    REMOTE
+REMOTE
                     '''
                 }
             }
