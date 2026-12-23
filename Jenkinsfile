@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -7,6 +8,7 @@ pipeline {
     }
 
     stages {
+
         stage('Build Java Application') {
             steps {
                 sh 'mvn -B clean package'
@@ -27,8 +29,13 @@ pipeline {
                     passwordVariable: 'DOCKER_PASS'
                 )]) {
                     sh '''
-                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+                        set -e
+
+                        echo "$DOCKER_PASS" | docker login \
+                            -u "$DOCKER_USER" --password-stdin
+
                         docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
+
                         docker logout
                     '''
                 }
@@ -43,17 +50,82 @@ pipeline {
                     usernameVariable: 'SSH_USER'
                 )]) {
                     sh '''
-                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new \
-                            ${SSH_USER}@${APP_HOST} "
-                            set -e
-                            docker pull ${DOCKER_IMAGE}:${BUILD_NUMBER}
-                            docker stop cicd-app-v1 || true
-                            docker rm cicd-app-v1 || true
-                            docker run -d --name cicd-app-v1 \
-                                --restart unless-stopped \
-                                -p 8081:8081 \
-                                ${DOCKER_IMAGE}:${BUILD_NUMBER}
-                        "
+                        ssh -i "$SSH_KEY" \
+                            -o StrictHostKeyChecking=accept-new \
+                            "${SSH_USER}@${APP_HOST}" \
+                            "bash -s -- '${DOCKER_IMAGE}:${BUILD_NUMBER}'" <<'REMOTE'
+
+                        set -e
+
+                        NEW_IMAGE="$1"
+
+                        echo "Recording previous image..."
+
+                        OLD_IMAGE=$(docker inspect \
+                            --format='{{.Config.Image}}' \
+                            cicd-app-v1 2>/dev/null || true)
+
+                        echo "Pulling new image: $NEW_IMAGE"
+
+                        docker pull "$NEW_IMAGE"
+
+                        echo "Removing old container..."
+
+                        docker rm -f cicd-app-v1 >/dev/null 2>&1 || true
+
+                        echo "Starting new container..."
+
+                        docker run -d \
+                            --name cicd-app-v1 \
+                            --restart unless-stopped \
+                            -p 8081:8081 \
+                            "$NEW_IMAGE"
+
+                        echo "Checking application health..."
+
+                        HEALTHY=false
+
+                        for i in $(seq 1 12); do
+
+                            if curl -fsS http://localhost:8081/ >/dev/null; then
+                                HEALTHY=true
+                                break
+                            fi
+
+                            sleep 5
+                        done
+
+                        if [ "$HEALTHY" = true ]; then
+
+                            echo "New deployment successful!"
+
+                        else
+
+                            echo "Deployment failed. Starting rollback..."
+
+                            docker rm -f cicd-app-v1 >/dev/null 2>&1 || true
+
+                            if [ -n "$OLD_IMAGE" ]; then
+
+                                docker run -d \
+                                    --name cicd-app-v1 \
+                                    --restart unless-stopped \
+                                    -p 8081:8081 \
+                                    "$OLD_IMAGE"
+
+                                echo "Previous image restored: $OLD_IMAGE"
+
+                            else
+
+                                echo "No previous image available for rollback."
+
+                            fi
+
+                            exit 1
+
+                        fi
+
+    REMOTE
                     '''
                 }
             }
@@ -64,6 +136,7 @@ pipeline {
         success {
             echo 'CI/CD pipeline completed successfully!'
         }
+
         failure {
             echo 'CI/CD pipeline failed. Check the stage logs.'
         }
