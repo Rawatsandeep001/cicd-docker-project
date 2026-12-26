@@ -12,7 +12,7 @@ pipeline {
 
     environment {
         DOCKER_IMAGE = "25691/cicd-docker-app"
-        APP_HOST = "172.31.17.12"
+        APP_HOST = "172.31.15.134"
     }
 
     stages {
