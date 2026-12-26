@@ -13,7 +13,7 @@ public class Application {
         server.createContext("/", exchange -> {
 
             String response =
-                "Hello! MY CI/CD Docker Application is Running Successfully.";
+                "Hello! My CI/CD Pipeline Version 2 is Running Successfully.";
 
             exchange.sendResponseHeaders(200, response.length());
 
